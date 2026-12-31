@@ -1,11 +1,12 @@
 # 什么值得买每日自动签到 + 榜单热评推送
 
-通过 GitHub Actions 定时运行两件事，结果用方糖（Server酱 Turbo）或 PushPlus 推到微信（**哪个配置了就用哪个，都配则都发**）：
+通过 GitHub Actions 定时运行三件事，结果用方糖（Server酱 Turbo）或 PushPlus 推到微信（**哪个配置了就用哪个，都配则都发**）：
 
 1. **每日签到**（`app_checkin.py`）：调用 APP 端签到接口，已实测成功，服务端幂等
 2. **榜单热评筛选**（`rank_filter.py`）：从 APP 好价榜单拉取上榜商品，筛出「真实评论数 ≥ 阈值」的 Top N 推给你
+3. **关注用户爆料达标提醒**（`watch_users.py`）：监控你配置的用户发布的爆料，真实评论数超阈值时**单独推一条**提醒
 
-整套方案**不依赖海纳开放平台、不用抓包、不用装证书**。签到用一个网页登录 Cookie 驱动 APP 接口；榜单连 Cookie 都不需要。
+整套方案**不依赖海纳开放平台、不用抓包、不用装证书**。签到用一个网页登录 Cookie 驱动 APP 接口；榜单和用户监控连 Cookie 都不需要。
 
 ## 文件清单
 
@@ -13,6 +14,7 @@
 |---|---|---|
 | `app_checkin.py` | APP 接口签到（含签名、状态分级、日志脱敏） | 是 |
 | `rank_filter.py` | APP 榜单热评筛选 | 是 |
+| `watch_users.py` | 关注用户爆料达标提醒（含去重状态） | 是 |
 | `notify.py` | 统一微信推送（方糖 / PushPlus，配置哪个用哪个） | 是 |
 | `.github/workflows/checkin.yml` | 定时工作流 | 是 |
 | `requirements-app.txt` | 依赖（仅 `requests`） | 是 |
@@ -23,7 +25,7 @@
 
 ## 快速部署（3 步）
 
-**1. 建仓库并上传**：新建 GitHub 仓库，只上传上表「是」的 5 个文件（含 `.github/workflows/checkin.yml`）。确认 `.gitignore` 生效，`out/` 和 `cookie.txt` 绝不进仓库。
+**1. 建仓库并上传**：新建 GitHub 仓库，只上传上表标注「是」的文件（含 `.github/workflows/checkin.yml`）。确认 `.gitignore` 生效，`out/` 和 `cookie.txt` 绝不进仓库。
 
 **2. 配 Secrets**：仓库 → Settings → Secrets and variables → Actions → New repository secret
 
@@ -35,6 +37,8 @@
 | `RANK_NAMES` | 否 | 榜单中文名逗号分隔，默认 `综合榜-全部,综合榜-电脑数码,综合榜-家用电器,综合榜-食品生鲜` |
 | `MIN_COMMENTS` | 否 | 真实评论数阈值，默认 `5` |
 | `TOP_N` | 否 | 最终输出条数，默认 `10` |
+| `WATCH_USERS` | 否 | 关注用户 ID 或主页链接，逗号分隔；配了才启用用户爆料监控 |
+| `WATCH_MIN_COMMENTS` | 否 | 关注用户评论数阈值，默认 `10`（全局统一） |
 
 > 推送渠道 **至少配一个** 才能收到微信消息；两个都配会各发一条。
 
@@ -60,12 +64,35 @@
 
 > 本地验证推送：`SCT_SENDKEY=xxx python rank_filter.py` 或 `PUSHPLUS_TOKEN=xxx python rank_filter.py`（去掉 `--no-push`）。两个凭证都是专属凭据，不要泄露。
 
+## 关注用户爆料达标提醒
+
+在 GitHub Secret `WATCH_USERS` 里填要关注的用户，支持**纯数字 ID** 或**主页链接**，逗号分隔：
+
+```
+5658348441,https://zhiyou.smzdm.com/member/6190159000/
+```
+
+主页链接格式：打开该值友主页，地址栏 `https://zhiyou.smzdm.com/member/<用户ID>/`，把整条链接或其中数字填进来即可。
+
+- 用户 ID 怎么找：在 smzdm 点进某值友主页 → 复制地址栏链接
+- 评论数阈值用 `WATCH_MIN_COMMENTS` 全局统一设置（默认 `10`）
+- 每个用户抓最近 `WATCH_PAGES` 页爆料（默认 2 页 × 20 条），可用 `WATCH_TOP`（单次最多 20 条）、`WATCH_PER_USER`（每人最多 5 条）控制推送量
+- 达标时**单独推一条**「关注用户爆料达标」消息，不与榜单日报合并
+- 已提醒过的爆料记在 `out/watch_state.json` 并通过 Actions Cache 跨运行持久化，**只提醒一次不重复轰炸**；未达标的爆料不记录，等后续评论涨过阈值仍会提醒
+- 未配置 `WATCH_USERS` 时该模块自动跳过，不影响签到和榜单
+
+本地测试：
+
+```bash
+WATCH_USERS="5658348441,6190159000" WATCH_MIN_COMMENTS=10 python watch_users.py --no-push --reset-state
+```
+
 ## 定时策略
 
 工作流用 UTC cron（北京时间 −8）：
 
 - `30 16 * * *` = 北京 **00:30 主槽**：只签到，成功静默不打扰；Cookie 失效/异常立即告警
-- `10 23 * * *` = 北京 **07:10 备槽**：签到确认 + 榜单热评 Top N 一起推
+- `10 23 * * *` = 北京 **07:10 备槽**：签到确认 + 榜单热评 Top N，以及关注用户达标提醒（有达标时单独推一条）
 - 每次运行前 0–10 分钟随机延时，降低风控与 Actions 定时拥堵影响
 
 签到服务端幂等，重复触发不会重复签到或误报。榜单模块只在备槽和手动触发时跑，节省请求。
@@ -87,6 +114,9 @@ python rank_filter.py --no-push
 
 # 5. 样例数据验证（不触网）
 python rank_filter.py --mock
+
+# 6. 本地测关注用户爆料达标（不推送）
+WATCH_USERS="用户ID或主页链接,..." WATCH_MIN_COMMENTS=10 python watch_users.py --no-push
 ```
 
 说明：本机 pip 若走代理报 502，用国内源并绕过代理，例如

@@ -45,3 +45,25 @@ jobs:
           MIN_COMMENTS: ${{ secrets.MIN_COMMENTS }}
           TOP_N: ${{ secrets.TOP_N }}
         run: python rank_filter.py
+
+      # 关注用户爆料达标提醒：恢复跨运行去重状态
+      - name: Restore watch state
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
+        uses: actions/cache@v4
+        with:
+          path: out/watch_state.json
+          key: smzdm-watch-state-${{ github.run_id }}
+          restore-keys: smzdm-watch-state-
+
+      # 关注用户爆料达标提醒：仅早间备槽(北京 07:10)与手动触发时运行
+      - name: Run watched-users monitor
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
+        env:
+          WATCH_USERS: ${{ secrets.WATCH_USERS }}
+          WATCH_MIN_COMMENTS: ${{ secrets.WATCH_MIN_COMMENTS }}
+          WATCH_PAGES: ${{ secrets.WATCH_PAGES }}
+          WATCH_TOP: ${{ secrets.WATCH_TOP }}
+          WATCH_PER_USER: ${{ secrets.WATCH_PER_USER }}
+          SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+        run: python watch_users.py
