@@ -43,6 +43,7 @@ jobs:
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
           RANK_NAMES: ${{ secrets.RANK_NAMES }}
           MIN_COMMENTS: ${{ secrets.MIN_COMMENTS }}
+          MAX_COMMENTS: ${{ secrets.MAX_COMMENTS }}
           TOP_N: ${{ secrets.TOP_N }}
         run: python rank_filter.py
 

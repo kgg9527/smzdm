@@ -9,7 +9,7 @@
     article_worthy_per_cent 值率、article_favorite 收藏数等社区信号
 
 筛选口径：
-  从指定榜单取上榜商品 → 按 article_id 去重 → 保留真实评论数 >= MIN_COMMENTS 的商品
+  从指定榜单取上榜商品 → 按 article_id 去重 → 保留 MIN_COMMENTS <= 真实评论数 <= MAX_COMMENTS 的商品
   → 按评论数（可选叠加值率）排序，输出 TOP_N → 方糖推送榜单日报
 
 环境变量：
@@ -17,14 +17,16 @@
   PUSHPLUS_TOKEN   选填，PushPlus token；与方糖可同时配置
   RANK_NAMES       选填，榜单中文名（可带时段后缀），英文逗号分隔；留空用 DEFAULT_RANKS
                    默认 4 组：综合榜-全部·12小时 / 综合榜-全部·3小时 / 热搜榜·12小时 / 热搜榜·3小时
-  MIN_COMMENTS     选填，评论数阈值，默认 5
+  MIN_COMMENTS     选填，评论数下限，默认 5
+  MAX_COMMENTS     选填，评论数上限（排除异常高评论），默认 500；填 0 表示不设上限
   TOP_N            选填，输出条数，默认 10
 
 参数：
   --mock            用样例数据本地验证全流程（不触网）
   --no-push         不推送，仅本地打印
   --ranks           覆盖榜单列表（逗号分隔）
-  --min-comments    覆盖评论数阈值
+  --min-comments    覆盖评论数下限
+  --max-comments    覆盖评论数上限
   --top             覆盖输出条数
 """
 
@@ -62,7 +64,8 @@ DEFAULT_RANKS = [
     "热搜榜·12小时",
     "热搜榜·3小时",
 ]
-MIN_COMMENTS = 5      # 真实评论数阈值（实测综合榜 20 条约 8 款达标）
+MIN_COMMENTS = 5      # 真实评论数下限（实测综合榜 20 条约 8 款达标）
+MAX_COMMENTS = 500    # 真实评论数上限，排除热搜榜动辄上万的异常高评论；0 表示不设上限
 TOP_N = 10            # 最终输出 Top N
 FETCH_TOP = 30        # 每个榜单取前多少条参与筛选
 FETCH_INTERVAL = (1.0, 2.0)  # 榜单之间的随机间隔秒数
@@ -198,14 +201,21 @@ def fetch_ranking(name: str, top_n: int = FETCH_TOP) -> list[dict]:
     return items
 
 
-def select_products(items: list[dict], min_comments: int = MIN_COMMENTS, top_n: int = TOP_N) -> list[dict]:
-    """按 (article_id, 榜单时段) 去重 + 评论数达标筛选 + 排序（跨榜单保留，便于逐组查看）"""
+def hit_comment(it: dict, min_comments: int, max_comments: int = MAX_COMMENTS) -> bool:
+    """评论数是否在达标区间内；max_comments <= 0 表示不设上限"""
+    c = it["comments"]
+    return c >= min_comments and (max_comments <= 0 or c <= max_comments)
+
+
+def select_products(items: list[dict], min_comments: int = MIN_COMMENTS, top_n: int = TOP_N,
+                    max_comments: int = MAX_COMMENTS) -> list[dict]:
+    """按 (article_id, 榜单时段) 去重 + 评论数区间筛选 + 排序（跨榜单保留，便于逐组查看）"""
     dedup = {}
     for it in items:
         key = (it["article_id"] or re.sub(r"\W+", "", it["title"]).lower(), it["rank_name"])
         if key[0] and key not in dedup:
             dedup[key] = it
-    hits = [it for it in dedup.values() if it["comments"] >= min_comments]
+    hits = [it for it in dedup.values() if hit_comment(it, min_comments, max_comments)]
     # 评论数优先，其次值率（数值）、值票数
     def rate(x):
         try:
@@ -216,15 +226,20 @@ def select_products(items: list[dict], min_comments: int = MIN_COMMENTS, top_n: 
     return hits[:top_n]
 
 
+def _range_text(min_comments: int, max_comments: int) -> str:
+    return f"真实评论 {min_comments}~{max_comments} 条" if max_comments > 0 else f"真实评论 ≥{min_comments} 条"
+
+
 def build_report(items: list[dict], min_comments: int = MIN_COMMENTS,
-                 group_stats: dict[str, int] | None = None) -> str:
+                 group_stats: dict[str, int] | None = None,
+                 max_comments: int = MAX_COMMENTS) -> str:
     date = datetime.now(CST).strftime("%m-%d")
-    head = f"**榜单热评日报 · {date}**（真实评论 ≥{min_comments} 条"
+    head = f"**榜单热评日报 · {date}**（{_range_text(min_comments, max_comments)}"
     if group_stats:
         head += "；" + " / ".join(f"{k} {v}款" for k, v in group_stats.items())
     head += "）\n"
     if not items:
-        return head + f"\n今日榜单中未筛出真实评论 ≥{min_comments} 条的商品。"
+        return head + f"\n今日榜单中未筛出 {_range_text(min_comments, max_comments)} 的商品。"
     lines = [head]
     for idx, it in enumerate(items, 1):
         title = it["title"]
@@ -239,7 +254,7 @@ def build_report(items: list[dict], min_comments: int = MIN_COMMENTS,
     return "\n".join(lines)
 
 
-def run_mock(min_comments: int, top_n: int) -> int:
+def run_mock(min_comments: int, top_n: int, max_comments: int = MAX_COMMENTS) -> int:
     log("==== MOCK 模式（样例数据，不触网）====")
     sample = [
         {"article_id": "1", "title": "金龙鱼 五常大米 5kg", "price": "26.8元", "url": "https://www.smzdm.com/p/1",
@@ -248,10 +263,12 @@ def run_mock(min_comments: int, top_n: int) -> int:
          "mall": "天猫", "comments": 9, "worthy": 12, "unworthy": 1, "worthy_rate": "0.92", "rank_name": "综合榜-家用电器"},
         {"article_id": "3", "title": "索尼 WH-1000XM5", "price": "2299元", "url": "https://www.smzdm.com/p/3",
          "mall": "京东", "comments": 3, "worthy": 6, "unworthy": 0, "worthy_rate": "1.0", "rank_name": "综合榜-电脑数码"},
+        {"article_id": "4", "title": "爆款高评论测试品", "price": "99元", "url": "https://www.smzdm.com/p/4",
+         "mall": "京东", "comments": 28500, "worthy": 312, "unworthy": 1, "worthy_rate": "0.99", "rank_name": "热搜榜·3小时"},
     ]
-    items = select_products(sample, min_comments, top_n)
-    log(f"样例筛出 {len(items)} 款（阈值 ≥{min_comments} 条）")
-    print("\n--- 推送文案预览 ---\n" + build_report(items, min_comments))
+    items = select_products(sample, min_comments, top_n, max_comments)
+    log(f"样例筛出 {len(items)} 款（{_range_text(min_comments, max_comments)}）")
+    print("\n--- 推送文案预览 ---\n" + build_report(items, min_comments, max_comments=max_comments))
     return 0
 
 
@@ -269,11 +286,12 @@ def main() -> int:
     ap.add_argument("--no-push", action="store_true", help="不推送")
     ap.add_argument("--ranks", default=(os.getenv("RANK_NAMES") or "").strip(), help="榜单名，逗号分隔")
     ap.add_argument("--min-comments", type=int, default=_env_int("MIN_COMMENTS", MIN_COMMENTS))
+    ap.add_argument("--max-comments", type=int, default=_env_int("MAX_COMMENTS", MAX_COMMENTS))
     ap.add_argument("--top", type=int, default=_env_int("TOP_N", TOP_N))
     args = ap.parse_args()
 
     if args.mock:
-        return run_mock(args.min_comments, args.top)
+        return run_mock(args.min_comments, args.top, args.max_comments)
 
     log("==== 榜单热评筛选（APP 榜单接口）开始 ====")
     ranks = [r.strip() for r in args.ranks.split(",") if r.strip()] or DEFAULT_RANKS
@@ -290,23 +308,24 @@ def main() -> int:
         key = (it["article_id"] or re.sub(r"\W+", "", it["title"]).lower(), it["rank_name"])
         if key[0] and key not in seen_keys:
             seen_keys.add(key)
-            if it["comments"] >= args.min_comments:
+            if hit_comment(it, args.min_comments, args.max_comments):
                 group_stats[it["rank_name"]] = group_stats.get(it["rank_name"], 0) + 1
     log("各组达标：" + " / ".join(f"{k} {v}款" for k, v in group_stats.items()))
 
-    items = select_products(all_items, args.min_comments, args.top)
-    log(f"抓取 {len(all_items)} 条 → 去重后筛出真实评论 ≥{args.min_comments} 条的 Top {len(items)} 款")
+    items = select_products(all_items, args.min_comments, args.top, args.max_comments)
+    log(f"抓取 {len(all_items)} 条 → 去重后筛出 {_range_text(args.min_comments, args.max_comments)} 的 Top {len(items)} 款")
     for idx, it in enumerate(items, 1):
         log(f"  {idx}. {it['title'][:36]} ｜ 评论 {it['comments']} ｜ 值 {it['worthy']} ｜ {it['rank_name']}")
 
     os.makedirs(OUT_DIR, exist_ok=True)
     try:
         with open(os.path.join(OUT_DIR, "rank_report.json"), "w", encoding="utf-8") as f:
-            json.dump({"time": now_cst(), "ranks": ranks, "items": items}, f, ensure_ascii=False, indent=2)
+            json.dump({"time": now_cst(), "ranks": ranks, "min_comments": args.min_comments,
+                       "max_comments": args.max_comments, "items": items}, f, ensure_ascii=False, indent=2)
     except Exception as exc:
         log(f"保存报告失败：{type(exc).__name__}: {exc}")
 
-    report = build_report(items, args.min_comments, group_stats)
+    report = build_report(items, args.min_comments, group_stats, args.max_comments)
     if not args.no_push and notify.has_channel():
         notify.notify("【什么值得买】榜单热评日报", report)
     else:
