@@ -16,7 +16,7 @@
   SCT_SENDKEY      选填，方糖 SendKey，填写后把榜单清单推送到微信（推荐）
   PUSHPLUS_TOKEN   选填，PushPlus token；与方糖可同时配置
   RANK_NAMES       选填，榜单中文名（可带时段后缀），英文逗号分隔；留空用 DEFAULT_RANKS
-                   默认 4 组：综合榜-全部·12小时 / 综合榜-全部·3小时 / 热评榜·12小时 / 热评榜·3小时
+                   默认 4 组：综合榜-全部·12小时 / 综合榜-全部·3小时 / 热搜榜·12小时 / 热搜榜·3小时
   MIN_COMMENTS     选填，评论数阈值，默认 5
   TOP_N            选填，输出条数，默认 10
 
@@ -59,8 +59,8 @@ OUT_DIR = os.path.join("out")
 DEFAULT_RANKS = [
     "综合榜-全部·12小时",
     "综合榜-全部·3小时",
-    "热评榜·12小时",
-    "热评榜·3小时",
+    "热搜榜·12小时",
+    "热搜榜·3小时",
 ]
 MIN_COMMENTS = 5      # 真实评论数阈值（实测综合榜 20 条约 8 款达标）
 TOP_N = 10            # 最终输出 Top N
@@ -69,10 +69,12 @@ FETCH_INTERVAL = (1.0, 2.0)  # 榜单之间的随机间隔秒数
 
 # ---------- 榜单注册表（来源 lambda765/smzdm_bot + 接口 channel_info.time_group 实测） ----------
 # 字段：tab_id / category_ids / tag_ids / sub_tab / order / slot
-# slot 即时间段：综合榜 1h=2 / 3h=4 / 12h=12 / 24h=24；热评榜 3h=3 / 12h=12 / 24h=24
+# slot 即时间段：综合榜 1h=2 / 3h=4 / 12h=12 / 24h=24；热评榜、热搜榜 3h=3 / 12h=12 / 24h=24
 RANKINGS = {
     "综合榜-全部·12小时": dict(tab_id="67", sub_tab=0, order=4, slot=12),
     "综合榜-全部·3小时": dict(tab_id="67", sub_tab=0, order=4, slot=4),
+    "热搜榜·12小时": dict(sub_tab=3, order=3, slot=12),
+    "热搜榜·3小时": dict(sub_tab=3, order=3, slot=3),
     "热评榜·12小时": dict(sub_tab=2, order=3, slot=12),
     "热评榜·3小时": dict(sub_tab=2, order=3, slot=3),
     "综合榜-全部": dict(tab_id="67", order=4, slot=4),
