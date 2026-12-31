@@ -1,0 +1,47 @@
+name: SMZDM Daily Check-in & Hot Rank
+
+on:
+  workflow_dispatch:
+  schedule:
+    # UTC = 北京时间 - 8；主槽北京 00:30，备用槽北京 07:10
+    - cron: "30 16 * * *"
+    - cron: "10 23 * * *"
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements-app.txt
+
+      - name: Random delay (0-10 min, reduce risk)
+        run: |
+          D=$((RANDOM % 600))
+          echo "Sleeping ${D}s"
+          sleep $D
+
+      - name: Run APP check-in
+        env:
+          SMZDM_COOKIE: ${{ secrets.SMZDM_COOKIE }}
+          SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          SMZDM_SLOT: ${{ github.event.schedule }}
+        run: python app_checkin.py
+
+      # 榜单热评筛选（APP 榜单接口，无需 Cookie/Key）：仅早间备槽(北京 07:10)与手动触发时运行
+      - name: Run hot-rank comment filter
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
+        env:
+          SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
+          PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
+          RANK_NAMES: ${{ secrets.RANK_NAMES }}
+          MIN_COMMENTS: ${{ secrets.MIN_COMMENTS }}
+          TOP_N: ${{ secrets.TOP_N }}
+        run: python rank_filter.py

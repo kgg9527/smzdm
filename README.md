@@ -1,0 +1,119 @@
+# 什么值得买每日自动签到 + 榜单热评推送
+
+通过 GitHub Actions 定时运行两件事，结果用方糖（Server酱 Turbo）或 PushPlus 推到微信（**哪个配置了就用哪个，都配则都发**）：
+
+1. **每日签到**（`app_checkin.py`）：调用 APP 端签到接口，已实测成功，服务端幂等
+2. **榜单热评筛选**（`rank_filter.py`）：从 APP 好价榜单拉取上榜商品，筛出「真实评论数 ≥ 阈值」的 Top N 推给你
+
+整套方案**不依赖海纳开放平台、不用抓包、不用装证书**。签到用一个网页登录 Cookie 驱动 APP 接口；榜单连 Cookie 都不需要。
+
+## 文件清单
+
+| 文件 | 用途 | 是否上传 GitHub |
+|---|---|---|
+| `app_checkin.py` | APP 接口签到（含签名、状态分级、日志脱敏） | 是 |
+| `rank_filter.py` | APP 榜单热评筛选 | 是 |
+| `notify.py` | 统一微信推送（方糖 / PushPlus，配置哪个用哪个） | 是 |
+| `.github/workflows/checkin.yml` | 定时工作流 | 是 |
+| `requirements-app.txt` | 依赖（仅 `requests`） | 是 |
+| `.gitignore` | 排除 `out/` 等敏感目录 | 是 |
+| `get_cookie.py` / `get_cookie.bat` | 本地一键登录导出 Cookie | 否（可留本地） |
+| `probe_web.py` / `requirements.txt` | 早期网页探针，已不再用于定时 | 否 |
+| `out/` | 本地 Cookie、快照、报告 | **绝对不要上传** |
+
+## 快速部署（3 步）
+
+**1. 建仓库并上传**：新建 GitHub 仓库，只上传上表「是」的 5 个文件（含 `.github/workflows/checkin.yml`）。确认 `.gitignore` 生效，`out/` 和 `cookie.txt` 绝不进仓库。
+
+**2. 配 Secrets**：仓库 → Settings → Secrets and variables → Actions → New repository secret
+
+| Secret | 必填 | 怎么拿 |
+|---|---|---|
+| `SMZDM_COOKIE` | 是（签到用） | 本地双击 `get_cookie.bat` 登录后，把 `out/cookie.txt` 的**整条字符串**粘进来 |
+| `SCT_SENDKEY` | 推送二选一（推荐） | 方糖 SendKey，见下方「微信推送配置」；**永久免费，不用实名** |
+| `PUSHPLUS_TOKEN` | 推送二选一 | PushPlus token，见下方；需 3.9 元实名认证。可与方糖同时配置，两个都配则都发 |
+| `RANK_NAMES` | 否 | 榜单中文名逗号分隔，默认 `综合榜-全部,综合榜-电脑数码,综合榜-家用电器,综合榜-食品生鲜` |
+| `MIN_COMMENTS` | 否 | 真实评论数阈值，默认 `5` |
+| `TOP_N` | 否 | 最终输出条数，默认 `10` |
+
+> 推送渠道 **至少配一个** 才能收到微信消息；两个都配会各发一条。
+
+**3. 手动跑一次验证**：Actions → `SMZDM Daily Check-in & Hot Rank` → `Run workflow`，确认收到微信推送后即全自动运行。
+
+## 微信推送配置（方糖 / PushPlus 都支持，配哪个用哪个）
+
+### 方式 A：方糖（Server酱 Turbo，推荐，永久免费）
+
+1. 打开 https://sct.ftqq.com/ → 微信扫码关注「方糖 Connect」服务号并登录
+2. 在「Key 与在线测试」页一键复制专属 **SendKey**（`SCT` 或 `sctp` 开头）
+3. 顺手发一条测试消息确认微信能收到
+4. 把 SendKey 填入 GitHub Secret `SCT_SENDKEY`
+
+> 免费版**永久每天 5 条、不用实名认证、不自动扣费**；新用户另赠 7 天全功能试用（1000 条/天）。本任务每天只推 1–2 条，完全够用。
+
+### 方式 B：PushPlus（备选，需一次性实名）
+
+1. 打开 https://www.pushplus.plus/ → 点「登录」→ **微信扫码**（无需注册）
+2. 登录后首页/个人中心复制专属 **Token**（32 位字符串），并关注 PushPlus 公众号
+3. **完成实名认证**：访问 https://verify.pushplus.plus 填姓名、身份证、手机号 + 短信验证，一次性认证费 3.9 元（终身有效）。**未实名无法调用发送接口**（会报 908 类错误）
+4. 把 Token 填入 GitHub Secret `PUSHPLUS_TOKEN`
+
+> 本地验证推送：`SCT_SENDKEY=xxx python rank_filter.py` 或 `PUSHPLUS_TOKEN=xxx python rank_filter.py`（去掉 `--no-push`）。两个凭证都是专属凭据，不要泄露。
+
+## 定时策略
+
+工作流用 UTC cron（北京时间 −8）：
+
+- `30 16 * * *` = 北京 **00:30 主槽**：只签到，成功静默不打扰；Cookie 失效/异常立即告警
+- `10 23 * * *` = 北京 **07:10 备槽**：签到确认 + 榜单热评 Top N 一起推
+- 每次运行前 0–10 分钟随机延时，降低风控与 Actions 定时拥堵影响
+
+签到服务端幂等，重复触发不会重复签到或误报。榜单模块只在备槽和手动触发时跑，节省请求。
+
+## 本地运行
+
+```bash
+# 1. 装依赖（首次）
+pip install -r requirements-app.txt
+
+# 2. 拿网页 Cookie（弹出 Chrome，手动登录后自动存 out/cookie.txt）
+python get_cookie.py --timeout 300
+
+# 3. 本地测签到（读 out/cookie.txt）
+python app_checkin.py
+
+# 4. 本地测榜单（不推送，看筛选结果）
+python rank_filter.py --no-push
+
+# 5. 样例数据验证（不触网）
+python rank_filter.py --mock
+```
+
+说明：本机 pip 若走代理报 502，用国内源并绕过代理，例如
+`env -u http_proxy -u https_proxy -u HTTP_PROXY -u HTTPS_PROXY python -m pip install -r requirements-app.txt -i https://mirrors.cloud.tencent.com/pypi/simple/ --proxy ""`
+
+## Cookie 过期怎么办
+
+Cookie 一般在数周~数月后失效，失效时签到脚本会通过已配置的微信推送渠道发「Cookie 已失效」告警。刷新方法：
+
+1. 本地双击 `get_cookie.bat`，重新登录一次，生成新的 `out/cookie.txt`
+2. 把新内容覆盖 GitHub Secret `SMZDM_COOKIE`
+3. 手动 `Run workflow` 验证
+
+**不需要手机抓包、不需要装系统证书**——网页登录 Cookie 里的 `sess`/`smzdm_id`/`device_id` 足以驱动 APP 签到接口，已实测。
+
+## 可选调参
+
+不改代码，用 Secrets 覆盖即可：
+
+- `RANK_NAMES`：可用榜单共 19 个——16 个「综合榜-XX」分类（全部/电脑数码/白菜/食品生鲜/运动户外/家用电器/服饰鞋包/日用百货/母婴用品/家居家装/办公设备/个护化妆/本地生活/医疗健康/图书文娱/玩模乐器）、热卖榜、热评榜、热搜榜
+- `MIN_COMMENTS`：评论数阈值，调高更严格（实测综合榜-全部 20 条约 8 款 ≥5 条）
+- `TOP_N`：输出商品条数
+
+榜单筛选按 `article_comment`（社区真实评论数）达标保留，再按评论数 → 值率 → 值票数排序；按 `article_id` 去重。
+
+## 风险提示
+
+- 模拟 APP 接口属于绕开官方网页入口的自动化，存在账号风控/ Cookie 失效风险；已用低频+随机延时缓解，不保证长期零失效
+- Cookie 存第三方仓库 Secrets 等于把账号登录态托付给 GitHub，建议用私有仓库（公开仓库 Actions 免费不限时长；私有仓库约 2000 分钟/月，本任务延时后远低于额度）
+- 榜单接口字段与签名常量可能随 APP 版本变动失效，届时按开源社区更新
