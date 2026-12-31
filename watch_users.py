@@ -9,22 +9,25 @@
   评论数：data.rows[].article_interaction.article_comment（支持 5.5k / 1.2w 缩写）
 
 规则：
-  从 WATCH_USERS 配置的每个用户最近若干页爆料中，筛出真实评论数 >= WATCH_MIN_COMMENTS
-  的条目 → 用状态文件去重（只提醒一次，不重复轰炸）→ 汇总成单独一条微信推送
+  从 WATCH_USERS 配置的每个用户最近若干页爆料中，筛出真实评论数落在
+  [WATCH_MIN_COMMENTS, WATCH_MAX_COMMENTS] 区间的条目（排除异常高评论）
+  → 用状态文件去重（只提醒一次，不重复轰炸）→ 汇总成单独一条微信推送
 
 环境变量：
   WATCH_USERS        必填，用户 ID 或主页链接，英文逗号分隔
                      例：5658348441,https://zhiyou.smzdm.com/member/6190159000/
-  WATCH_MIN_COMMENTS 选填，全局评论数阈值，默认 15
+  WATCH_MIN_COMMENTS 选填，全局评论数下限，默认 15
+  WATCH_MAX_COMMENTS 选填，评论数上限（排除 >500 的爆料），默认 500；回退 MAX_COMMENTS；填 0 关闭上限
   WATCH_PAGES        选填，每个用户抓取页数（每页 20 条），默认 2
   WATCH_TOP          选填，单次推送最多条数，默认 20
   WATCH_PER_USER     选填，单个用户单次最多条数，默认 5
   SCT_SENDKEY / PUSHPLUS_TOKEN  微信推送（配哪个用哪个，都配则都发）
 
 参数：
-  --no-push       不推送，仅本地打印
-  --reset-state   清空已提醒记录后重新筛选
-  --state FILE    指定状态文件路径（默认 out/watch_state.json）
+  --no-push         不推送，仅本地打印
+  --reset-state     清空已提醒记录后重新筛选
+  --state FILE      指定状态文件路径（默认 out/watch_state.json）
+  --max-comments N  覆盖评论数上限
 """
 
 import argparse
@@ -50,6 +53,7 @@ CST = timezone(timedelta(hours=8))
 OUT_DIR = "out"
 DEFAULT_STATE = os.path.join(OUT_DIR, "watch_state.json")
 MAX_SEEN = 5000
+DEFAULT_MAX_COMMENTS = 500
 
 
 def now_cst() -> str:
@@ -175,9 +179,20 @@ def save_state(path: str, seen: set[str]) -> None:
         log(f"保存状态文件失败：{type(exc).__name__}: {exc}")
 
 
-def build_message(hits: list[dict], nicknames: dict[str, str], min_comments: int) -> str:
+def _range_text(min_comments: int, max_comments: int) -> str:
+    return (f"真实评论 {min_comments}~{max_comments} 条" if max_comments > 0
+            else f"真实评论 ≥{min_comments} 条")
+
+
+def _hit_comment(it: dict, min_comments: int, max_comments: int) -> bool:
+    c = it["comments"]
+    return c >= min_comments and (max_comments <= 0 or c <= max_comments)
+
+
+def build_message(hits: list[dict], nicknames: dict[str, str],
+                  min_comments: int, max_comments: int = DEFAULT_MAX_COMMENTS) -> str:
     date = datetime.now(CST).strftime("%m-%d")
-    lines = [f"**关注用户爆料达标 · {date}**（真实评论 ≥{min_comments} 条，共 {len(hits)} 条）\n"]
+    lines = [f"**关注用户爆料达标 · {date}**（{_range_text(min_comments, max_comments)}，共 {len(hits)} 条）\n"]
     by_user: dict[str, list[dict]] = {}
     for it in hits:
         by_user.setdefault(it["uid"], []).append(it)
@@ -210,6 +225,7 @@ def main() -> int:
     ap.add_argument("--no-push", action="store_true", help="不推送，仅本地打印")
     ap.add_argument("--reset-state", action="store_true", help="清空已提醒记录")
     ap.add_argument("--state", default=os.getenv("WATCH_STATE_FILE", "").strip() or DEFAULT_STATE)
+    ap.add_argument("--max-comments", type=int, default=None, help="覆盖评论数上限")
     args = ap.parse_args()
 
     users = parse_users(os.getenv("WATCH_USERS", ""))
@@ -218,11 +234,19 @@ def main() -> int:
         return 0
 
     min_comments = _env_int("WATCH_MIN_COMMENTS", 15)
+    if args.max_comments is not None:
+        max_comments = args.max_comments
+    elif (os.getenv("WATCH_MAX_COMMENTS") or "").strip():
+        max_comments = _env_int("WATCH_MAX_COMMENTS", DEFAULT_MAX_COMMENTS)
+    elif (os.getenv("MAX_COMMENTS") or "").strip():
+        max_comments = _env_int("MAX_COMMENTS", DEFAULT_MAX_COMMENTS)
+    else:
+        max_comments = DEFAULT_MAX_COMMENTS
     pages = _env_int("WATCH_PAGES", 2)
     top_n = _env_int("WATCH_TOP", 20)
     per_user = _env_int("WATCH_PER_USER", 5)
 
-    log(f"==== 关注用户爆料监控开始：{len(users)} 位用户，评论阈值 ≥{min_comments} ====")
+    log(f"==== 关注用户爆料监控开始：{len(users)} 位用户，{_range_text(min_comments, max_comments)} ====")
     seen = set() if args.reset_state else load_state(args.state)
     if args.reset_state:
         log("已重置去重状态")
@@ -235,7 +259,8 @@ def main() -> int:
         all_rows.extend(fetch_user_baoliao(uid, pages))
 
     # 按用户分组、评论数降序、每用户限 per_user 条，再全局取 top_n
-    hits = [it for it in all_rows if it["comments"] >= min_comments and it["article_id"] not in seen]
+    hits = [it for it in all_rows
+            if _hit_comment(it, min_comments, max_comments) and it["article_id"] not in seen]
     by_user: dict[str, list[dict]] = {}
     for it in hits:
         by_user.setdefault(it["uid"], []).append(it)
@@ -246,7 +271,7 @@ def main() -> int:
     selected.sort(key=lambda x: (x["comments"], x["worthy"]), reverse=True)
     selected = selected[:top_n]
 
-    log(f"抓取 {len(all_rows)} 条 → 新达标 {len(selected)} 条（阈值 ≥{min_comments}）")
+    log(f"抓取 {len(all_rows)} 条 → 新达标 {len(selected)} 条（{_range_text(min_comments, max_comments)}）")
     for idx, it in enumerate(selected, 1):
         log(f"  {idx}. [{nicknames.get(it['uid'], it['uid'])}] {it['title'][:32]} ｜ 评论 {it['comments']} ｜ {it['date']}")
 
@@ -255,7 +280,7 @@ def main() -> int:
         # 未达标条目不记录，待后续评论数涨过阈值时仍会提醒
         save_state(args.state, seen | {it["article_id"] for it in hits})
     if selected:
-        message = build_message(selected, nicknames, min_comments)
+        message = build_message(selected, nicknames, min_comments, max_comments)
         if not args.no_push and notify.has_channel():
             notify.notify("【什么值得买】关注用户爆料达标", message)
         else:

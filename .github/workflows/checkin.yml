@@ -62,6 +62,8 @@ jobs:
         env:
           WATCH_USERS: ${{ secrets.WATCH_USERS }}
           WATCH_MIN_COMMENTS: ${{ secrets.WATCH_MIN_COMMENTS }}
+          WATCH_MAX_COMMENTS: ${{ secrets.WATCH_MAX_COMMENTS }}
+          MAX_COMMENTS: ${{ secrets.MAX_COMMENTS }}
           WATCH_PAGES: ${{ secrets.WATCH_PAGES }}
           WATCH_TOP: ${{ secrets.WATCH_TOP }}
           WATCH_PER_USER: ${{ secrets.WATCH_PER_USER }}
