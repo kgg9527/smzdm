@@ -3,9 +3,9 @@ name: SMZDM Daily Check-in & Hot Rank
 on:
   workflow_dispatch:
   schedule:
-    # UTC = 北京时间 - 8；主槽北京 00:30，备用槽北京 07:10
-    - cron: "30 16 * * *"
-    - cron: "10 23 * * *"
+    # UTC = 北京时间 - 8；主槽北京 10:00，备槽北京 11:10
+    - cron: "0 2 * * *"
+    - cron: "10 3 * * *"
 
 jobs:
   checkin:
@@ -35,9 +35,9 @@ jobs:
           SMZDM_SLOT: ${{ github.event.schedule }}
         run: python app_checkin.py
 
-      # 榜单热评筛选（APP 榜单接口，无需 Cookie/Key）：仅早间备槽(北京 07:10)与手动触发时运行
+      # 榜单热评筛选（APP 榜单接口，无需 Cookie/Key）：仅备槽(北京 11:10)与手动触发时运行
       - name: Run hot-rank comment filter
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 3 * * *'
         env:
           SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
@@ -56,9 +56,9 @@ jobs:
           key: smzdm-watch-state-${{ github.run_id }}
           restore-keys: smzdm-watch-state-
 
-      # 关注用户爆料达标提醒：仅早间备槽(北京 07:10)与手动触发时运行
+      # 关注用户爆料达标提醒：仅备槽(北京 11:10)与手动触发时运行
       - name: Run watched-users monitor
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
+        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 3 * * *'
         env:
           WATCH_USERS: ${{ secrets.WATCH_USERS }}
           WATCH_MIN_COMMENTS: ${{ secrets.WATCH_MIN_COMMENTS }}

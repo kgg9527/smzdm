@@ -237,7 +237,7 @@ def main() -> int:
     result = do_checkin(cookie, token)
     log(f" 结果：{result.status} — {result.message}")
 
-    quiet_slot = (os.getenv("SMZDM_SLOT") or "").strip() == "30 16 * * *"
+    quiet_slot = (os.getenv("SMZDM_SLOT") or "").strip() == "0 2 * * *"
     normal = result.status in ("SUCCESS", "ALREADY")
     if can_push and not (quiet_slot and normal):
         title = f"【什么值得买】{result.status}"
