@@ -15,7 +15,8 @@
 环境变量：
   SCT_SENDKEY      选填，方糖 SendKey，填写后把榜单清单推送到微信（推荐）
   PUSHPLUS_TOKEN   选填，PushPlus token；与方糖可同时配置
-  RANK_NAMES       选填，榜单中文名，英文逗号分隔；留空用 DEFAULT_RANKS
+  RANK_NAMES       选填，榜单中文名（可带时段后缀），英文逗号分隔；留空用 DEFAULT_RANKS
+                   默认 4 组：综合榜-全部·12小时 / 综合榜-全部·3小时 / 热评榜·12小时 / 热评榜·3小时
   MIN_COMMENTS     选填，评论数阈值，默认 5
   TOP_N            选填，输出条数，默认 10
 
@@ -54,15 +55,26 @@ CST = timezone(timedelta(hours=8))
 OUT_DIR = os.path.join("out")
 
 # ---------- 可调业务参数 ----------
-DEFAULT_RANKS = ["综合榜-全部", "综合榜-电脑数码", "综合榜-家用电器", "综合榜-食品生鲜"]
+# 默认抓两个榜单 × 两个时段（12小时 / 3小时），共 4 组
+DEFAULT_RANKS = [
+    "综合榜-全部·12小时",
+    "综合榜-全部·3小时",
+    "热评榜·12小时",
+    "热评榜·3小时",
+]
 MIN_COMMENTS = 5      # 真实评论数阈值（实测综合榜 20 条约 8 款达标）
 TOP_N = 10            # 最终输出 Top N
 FETCH_TOP = 30        # 每个榜单取前多少条参与筛选
 FETCH_INTERVAL = (1.0, 2.0)  # 榜单之间的随机间隔秒数
 
-# ---------- 榜单注册表（来源 lambda765/smzdm_bot，已实测） ----------
+# ---------- 榜单注册表（来源 lambda765/smzdm_bot + 接口 channel_info.time_group 实测） ----------
 # 字段：tab_id / category_ids / tag_ids / sub_tab / order / slot
+# slot 即时间段：综合榜 1h=2 / 3h=4 / 12h=12 / 24h=24；热评榜 3h=3 / 12h=12 / 24h=24
 RANKINGS = {
+    "综合榜-全部·12小时": dict(tab_id="67", sub_tab=0, order=4, slot=12),
+    "综合榜-全部·3小时": dict(tab_id="67", sub_tab=0, order=4, slot=4),
+    "热评榜·12小时": dict(sub_tab=2, order=3, slot=12),
+    "热评榜·3小时": dict(sub_tab=2, order=3, slot=3),
     "综合榜-全部": dict(tab_id="67", order=4, slot=4),
     "综合榜-电脑数码": dict(tab_id="5", category_ids="163", order=4, slot=4),
     "综合榜-白菜": dict(tab_id="9", tag_ids="322337", order=4, slot=4),
@@ -185,11 +197,11 @@ def fetch_ranking(name: str, top_n: int = FETCH_TOP) -> list[dict]:
 
 
 def select_products(items: list[dict], min_comments: int = MIN_COMMENTS, top_n: int = TOP_N) -> list[dict]:
-    """按 article_id 去重 + 评论数达标筛选 + 排序"""
+    """按 (article_id, 榜单时段) 去重 + 评论数达标筛选 + 排序（跨榜单保留，便于逐组查看）"""
     dedup = {}
     for it in items:
-        key = it["article_id"] or re.sub(r"\W+", "", it["title"]).lower()
-        if key and key not in dedup:
+        key = (it["article_id"] or re.sub(r"\W+", "", it["title"]).lower(), it["rank_name"])
+        if key[0] and key not in dedup:
             dedup[key] = it
     hits = [it for it in dedup.values() if it["comments"] >= min_comments]
     # 评论数优先，其次值率（数值）、值票数
@@ -202,12 +214,16 @@ def select_products(items: list[dict], min_comments: int = MIN_COMMENTS, top_n: 
     return hits[:top_n]
 
 
-def build_report(items: list[dict], min_comments: int = MIN_COMMENTS) -> str:
+def build_report(items: list[dict], min_comments: int = MIN_COMMENTS,
+                 group_stats: dict[str, int] | None = None) -> str:
     date = datetime.now(CST).strftime("%m-%d")
+    head = f"**榜单热评日报 · {date}**（真实评论 ≥{min_comments} 条"
+    if group_stats:
+        head += "；" + " / ".join(f"{k} {v}款" for k, v in group_stats.items())
+    head += "）\n"
     if not items:
-        return (f"**榜单热评日报 · {date}**\n\n"
-                f"今日榜单中未筛出真实评论 ≥{min_comments} 条的商品。")
-    lines = [f"**榜单热评日报 · {date}**（真实评论 ≥{min_comments} 条，共 {len(items)} 款）\n"]
+        return head + f"\n今日榜单中未筛出真实评论 ≥{min_comments} 条的商品。"
+    lines = [head]
     for idx, it in enumerate(items, 1):
         title = it["title"]
         link = it.get("url") or ""
@@ -265,6 +281,17 @@ def main() -> int:
         if i < len(ranks) - 1:
             time.sleep(random.uniform(*FETCH_INTERVAL))
 
+    # 各组达标统计（按榜单+时段）
+    seen_keys = set()
+    group_stats = {name: 0 for name in ranks}
+    for it in all_items:
+        key = (it["article_id"] or re.sub(r"\W+", "", it["title"]).lower(), it["rank_name"])
+        if key[0] and key not in seen_keys:
+            seen_keys.add(key)
+            if it["comments"] >= args.min_comments:
+                group_stats[it["rank_name"]] = group_stats.get(it["rank_name"], 0) + 1
+    log("各组达标：" + " / ".join(f"{k} {v}款" for k, v in group_stats.items()))
+
     items = select_products(all_items, args.min_comments, args.top)
     log(f"抓取 {len(all_items)} 条 → 去重后筛出真实评论 ≥{args.min_comments} 条的 Top {len(items)} 款")
     for idx, it in enumerate(items, 1):
@@ -277,7 +304,7 @@ def main() -> int:
     except Exception as exc:
         log(f"保存报告失败：{type(exc).__name__}: {exc}")
 
-    report = build_report(items, args.min_comments)
+    report = build_report(items, args.min_comments, group_stats)
     if not args.no_push and notify.has_channel():
         notify.notify("【什么值得买】榜单热评日报", report)
     else:
