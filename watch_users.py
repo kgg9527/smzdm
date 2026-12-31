@@ -15,7 +15,7 @@
 环境变量：
   WATCH_USERS        必填，用户 ID 或主页链接，英文逗号分隔
                      例：5658348441,https://zhiyou.smzdm.com/member/6190159000/
-  WATCH_MIN_COMMENTS 选填，全局评论数阈值，默认 10
+  WATCH_MIN_COMMENTS 选填，全局评论数阈值，默认 15
   WATCH_PAGES        选填，每个用户抓取页数（每页 20 条），默认 2
   WATCH_TOP          选填，单次推送最多条数，默认 20
   WATCH_PER_USER     选填，单个用户单次最多条数，默认 5
@@ -217,7 +217,7 @@ def main() -> int:
         log("未配置 WATCH_USERS（用户 ID 或主页链接，逗号分隔），跳过用户监控")
         return 0
 
-    min_comments = _env_int("WATCH_MIN_COMMENTS", 10)
+    min_comments = _env_int("WATCH_MIN_COMMENTS", 15)
     pages = _env_int("WATCH_PAGES", 2)
     top_n = _env_int("WATCH_TOP", 20)
     per_user = _env_int("WATCH_PER_USER", 5)

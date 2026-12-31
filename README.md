@@ -38,7 +38,7 @@
 | `MIN_COMMENTS` | 否 | 真实评论数阈值，默认 `5` |
 | `TOP_N` | 否 | 最终输出条数，默认 `10` |
 | `WATCH_USERS` | 否 | 关注用户 ID 或主页链接，逗号分隔；配了才启用用户爆料监控 |
-| `WATCH_MIN_COMMENTS` | 否 | 关注用户评论数阈值，默认 `10`（全局统一） |
+| `WATCH_MIN_COMMENTS` | 否 | 关注用户评论数阈值，默认 `15`（全局统一） |
 
 > 推送渠道 **至少配一个** 才能收到微信消息；两个都配会各发一条。
 
@@ -75,7 +75,7 @@
 主页链接格式：打开该值友主页，地址栏 `https://zhiyou.smzdm.com/member/<用户ID>/`，把整条链接或其中数字填进来即可。
 
 - 用户 ID 怎么找：在 smzdm 点进某值友主页 → 复制地址栏链接
-- 评论数阈值用 `WATCH_MIN_COMMENTS` 全局统一设置（默认 `10`）
+- 评论数阈值用 `WATCH_MIN_COMMENTS` 全局统一设置（默认 `15`）
 - 每个用户抓最近 `WATCH_PAGES` 页爆料（默认 2 页 × 20 条），可用 `WATCH_TOP`（单次最多 20 条）、`WATCH_PER_USER`（每人最多 5 条）控制推送量
 - 达标时**单独推一条**「关注用户爆料达标」消息，不与榜单日报合并
 - 已提醒过的爆料记在 `out/watch_state.json` 并通过 Actions Cache 跨运行持久化，**只提醒一次不重复轰炸**；未达标的爆料不记录，等后续评论涨过阈值仍会提醒
@@ -84,7 +84,7 @@
 本地测试：
 
 ```bash
-WATCH_USERS="5658348441,6190159000" WATCH_MIN_COMMENTS=10 python watch_users.py --no-push --reset-state
+WATCH_USERS="5658348441,6190159000" WATCH_MIN_COMMENTS=15 python watch_users.py --no-push --reset-state
 ```
 
 ## 定时策略
@@ -116,7 +116,7 @@ python rank_filter.py --no-push
 python rank_filter.py --mock
 
 # 6. 本地测关注用户爆料达标（不推送）
-WATCH_USERS="用户ID或主页链接,..." WATCH_MIN_COMMENTS=10 python watch_users.py --no-push
+WATCH_USERS="用户ID或主页链接,..." WATCH_MIN_COMMENTS=15 python watch_users.py --no-push
 ```
 
 说明：本机 pip 若走代理报 502，用国内源并绕过代理，例如
