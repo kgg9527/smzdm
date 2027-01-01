@@ -14,10 +14,15 @@
   SMZDM_COOKIE      必填，登录后的 Cookie 字符串（含 sess / smzdm_id / device_id）
   SCT_SENDKEY       选填，方糖 SendKey，填写后推送结果到微信（推荐，永久免费 5 条/天）
   PUSHPLUS_TOKEN    选填，PushPlus token；与方糖可同时配置
-  SMZDM_SLOT        选填，工作流 cron 原文，主槽静默策略用
+  FORCE_PUSH        选填，填 1 强制推送（手动触发测试用），跳过“当天已推送”去重
+
+推送策略：
+  签到成功/已签到：同一天只推送一条确认，避免多次调度重复打扰（状态记在 out/daily_state.json）
+  异常（Cookie 失效等）：每次都推送告警，不去重
 """
 
 import hashlib
+import json
 import os
 import random
 import sys
@@ -45,6 +50,7 @@ EXIT_NETWORK = 3
 EXIT_UNKNOWN = 4
 
 CST = timezone(timedelta(hours=8))
+STATE_FILE = os.path.join("out", "daily_state.json")
 
 
 def now_cst() -> str:
@@ -64,6 +70,24 @@ def mask_name(name: str) -> str:
 
 def log(msg: str) -> None:
     print(f"[{now_cst()}] {msg}", flush=True)
+
+
+def _load_state(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_state(path: str, data: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as exc:
+        log(f"保存状态失败：{type(exc).__name__}: {exc}")
 
 
 def make_sign(params: dict) -> str:
@@ -237,9 +261,15 @@ def main() -> int:
     result = do_checkin(cookie, token)
     log(f" 结果：{result.status} — {result.message}")
 
-    quiet_slot = (os.getenv("SMZDM_SLOT") or "").strip() == "0 2 * * *"
     normal = result.status in ("SUCCESS", "ALREADY")
-    if can_push and not (quiet_slot and normal):
+    force = (os.getenv("FORCE_PUSH") or "").strip() in ("1", "true", "yes")
+    today = now_cst()[:10]
+    state = _load_state(STATE_FILE)
+    pushed_today = state.get("checkin_push_date") == today
+
+    if can_push and normal and pushed_today and not force:
+        log(f"今日（{today}）已推送过签到确认，本次静默（FORCE_PUSH=1 可强制推送）")
+    elif can_push:
         title = f"【什么值得买】{result.status}"
         body = (
             f"**账号**：{nickname}\n\n"
@@ -249,7 +279,10 @@ def main() -> int:
         )
         if result.status == "COOKIE_INVALID":
             body += "\n\n请更新 `SMZDM_COOKIE`"
-        notify.notify(title, body)
+        ok = notify.notify(title, body)
+        if ok and normal and not force:
+            state["checkin_push_date"] = today
+            _save_state(STATE_FILE, state)
     log("==== 结束 ====")
     if result.status in ("SUCCESS", "ALREADY"):
         return EXIT_OK

@@ -21,23 +21,36 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements-app.txt
 
+      # 恢复跨运行状态：签到/榜单当天去重标记 + 关注用户已提醒记录
+      - name: Restore state cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            out/watch_state.json
+            out/daily_state.json
+            out/rank_state.json
+          key: smzdm-watch-state-${{ github.run_id }}
+          restore-keys: smzdm-watch-state-
+
+      # 仅定时任务随机延时（降低风控与拥堵影响）；手动触发不延时，方便测试
       - name: Random delay (0-10 min, reduce risk)
+        if: github.event_name == 'schedule'
         run: |
           D=$((RANDOM % 600))
           echo "Sleeping ${D}s"
           sleep $D
 
+      # 每次运行都执行：签到成功同一天只推一条确认；失败/失效告警每次都推
       - name: Run APP check-in
         env:
           SMZDM_COOKIE: ${{ secrets.SMZDM_COOKIE }}
           SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
-          SMZDM_SLOT: ${{ github.event.schedule }}
+          FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
         run: python app_checkin.py
 
-      # 榜单热评筛选（APP 榜单接口，无需 Cookie/Key）：仅备槽(北京 11:10)与手动触发时运行
+      # 榜单热评筛选（APP 榜单接口，无需 Cookie/Key）：每次运行都执行，同一天只推一份
       - name: Run hot-rank comment filter
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 3 * * *'
         env:
           SCT_SENDKEY: ${{ secrets.SCT_SENDKEY }}
           PUSHPLUS_TOKEN: ${{ secrets.PUSHPLUS_TOKEN }}
@@ -45,20 +58,11 @@ jobs:
           MIN_COMMENTS: ${{ secrets.MIN_COMMENTS }}
           MAX_COMMENTS: ${{ secrets.MAX_COMMENTS }}
           TOP_N: ${{ secrets.TOP_N }}
+          FORCE_PUSH: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
         run: python rank_filter.py
 
-      # 关注用户爆料达标提醒：恢复跨运行去重状态
-      - name: Restore watch state
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 23 * * *'
-        uses: actions/cache@v4
-        with:
-          path: out/watch_state.json
-          key: smzdm-watch-state-${{ github.run_id }}
-          restore-keys: smzdm-watch-state-
-
-      # 关注用户爆料达标提醒：仅备槽(北京 11:10)与手动触发时运行
+      # 关注用户爆料达标提醒：每次运行都执行，增量去重（只提醒新达标条目）
       - name: Run watched-users monitor
-        if: github.event_name == 'workflow_dispatch' || github.event.schedule == '10 3 * * *'
         env:
           WATCH_USERS: ${{ secrets.WATCH_USERS }}
           WATCH_MIN_COMMENTS: ${{ secrets.WATCH_MIN_COMMENTS }}

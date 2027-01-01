@@ -20,6 +20,11 @@
   MIN_COMMENTS     选填，评论数下限，默认 5
   MAX_COMMENTS     选填，评论数上限（排除异常高评论），默认 500；填 0 表示不设上限
   TOP_N            选填，输出条数，默认 10
+  FORCE_PUSH       选填，填 1 强制推送（手动触发测试用），跳过“当天已推送”去重
+
+推送策略：
+  同一天只推送一份榜单日报，避免多次调度（如主槽延迟触发后与备槽重合）重复推送；
+  推送成功后把日期记在 out/rank_state.json；推送失败不记录，当天后续运行可重试。
 
 参数：
   --mock            用样例数据本地验证全流程（不触网）
@@ -55,6 +60,7 @@ AD_CELL_TYPES = {"21017"}
 
 CST = timezone(timedelta(hours=8))
 OUT_DIR = os.path.join("out")
+RANK_STATE_FILE = os.path.join(OUT_DIR, "rank_state.json")
 
 # ---------- 可调业务参数 ----------
 # 默认抓两个榜单 × 两个时段（12小时 / 3小时），共 4 组
@@ -280,6 +286,24 @@ def _env_int(name: str, default: int) -> int:
         return default
 
 
+def _load_state(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_state(path: str, data: dict) -> None:
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except Exception as exc:
+        log(f"保存状态失败：{type(exc).__name__}: {exc}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--mock", action="store_true", help="样例数据本地验证")
@@ -326,8 +350,17 @@ def main() -> int:
         log(f"保存报告失败：{type(exc).__name__}: {exc}")
 
     report = build_report(items, args.min_comments, group_stats, args.max_comments)
+    force = (os.getenv("FORCE_PUSH") or "").strip() in ("1", "true", "yes")
+    today = datetime.now(CST).strftime("%Y-%m-%d")
     if not args.no_push and notify.has_channel():
-        notify.notify("【什么值得买】榜单热评日报", report)
+        state = _load_state(RANK_STATE_FILE)
+        if state.get("rank_push_date") == today and not force:
+            log(f"今日（{today}）已推送过榜单日报，本次不重复推送（FORCE_PUSH=1 可强制）")
+        else:
+            ok = notify.notify("【什么值得买】榜单热评日报", report)
+            if ok and not force:
+                state["rank_push_date"] = today
+                _save_state(RANK_STATE_FILE, state)
     else:
         log("未推送：--no-push 或未配置 SCT_SENDKEY / PUSHPLUS_TOKEN")
     log("==== 结束 ====")
